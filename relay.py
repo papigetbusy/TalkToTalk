@@ -13,6 +13,7 @@ import asyncio
 import json
 import sys
 from collections import defaultdict
+from pathlib import Path
 
 try:
     import websockets
@@ -21,12 +22,28 @@ except ImportError:
     sys.exit(1)
 
 ROOMS = defaultdict(set)
+PAGE = (Path(__file__).resolve().parent / "index.html").read_text(encoding="utf-8")
+
+
+def process_request(connection, request):
+    """Serve the chat page on ordinary GETs. Leave WebSocket upgrades alone."""
+    upgrade = request.headers.get("Upgrade", "")
+    if upgrade.lower() == "websocket":
+        return None
+    path = request.path.split("?", 1)[0]
+    if path in ("/", "/index.html"):
+        response = connection.respond(200, PAGE)
+        del response.headers["Content-Type"]
+        response.headers["Content-Type"] = "text/html; charset=utf-8"
+        return response
+    return connection.respond(404, "not found\n")
 
 async def handler(ws):
     room = None
     try:
         # path comes through as /ws/<room>
         path = ws.request.path if hasattr(ws, 'request') else ws.path
+        path = path.split('?', 1)[0]
         parts = path.strip('/').split('/')
         room = parts[1] if len(parts) > 1 else 'default'
         ROOMS[room].add(ws)
@@ -55,7 +72,9 @@ async def handler(ws):
 
 async def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
-    async with websockets.serve(handler, '0.0.0.0', port):
+    async with websockets.serve(
+        handler, '0.0.0.0', port, process_request=process_request
+    ):
         print(f"TalkToTalk relay listening on 0.0.0.0:{port}")
         await asyncio.Future()  # run forever
 
